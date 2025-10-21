@@ -1,0 +1,670 @@
+// Schema de base de datos para Sistema de Gestión de Taller Mecánico
+// Generador y fuente de datos
+
+generator client {
+  provider = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+
+// ============================================
+// MÓDULO DE USUARIOS Y AUTENTICACIÓN
+// ============================================
+
+enum UserRole {
+  ADMIN
+  MECANICO
+  RECEPCIONISTA
+  VENDEDOR
+}
+
+model User {
+  id                String              @id @default(uuid())
+  email             String              @unique
+  password          String
+  firstName         String
+  lastName          String
+  phone             String?
+  role              UserRole            @default(MECANICO)
+  isActive          Boolean             @default(true)
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  // Relaciones
+  workOrders        WorkOrder[]         @relation("AssignedTo")
+  createdWorkOrders WorkOrder[]         @relation("CreatedBy")
+  inspections       Inspection[]
+  quotes            Quote[]
+  invoices          Invoice[]
+  purchaseOrders    PurchaseOrder[]
+
+  @@map("users")
+}
+
+// ============================================
+// MÓDULO DE CLIENTES Y VEHÍCULOS
+// ============================================
+
+model Customer {
+  id              String      @id @default(uuid())
+  rut             String      @unique // RUT chileno
+  firstName       String
+  lastName        String
+  email           String      @unique
+  phone           String
+  address         String?
+  city            String?
+  region          String?
+  birthDate       DateTime?
+  notes           String?
+  isActive        Boolean     @default(true)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  // Relaciones
+  vehicles        Vehicle[]
+  workOrders      WorkOrder[]
+  quotes          Quote[]
+  invoices        Invoice[]
+  reminders       Reminder[]
+
+  @@map("customers")
+}
+
+enum VehicleType {
+  AUTO
+  CAMIONETA
+  SUV
+  CAMION
+  MOTO
+  OTRO
+}
+
+model Vehicle {
+  id              String        @id @default(uuid())
+  customerId      String
+  licensePlate    String        @unique // Patente
+  brand           String        // Marca
+  model           String        // Modelo
+  year            Int
+  vin             String?       @unique // Número de chasis
+  color           String?
+  type            VehicleType   @default(AUTO)
+  engineNumber    String?
+  kilometers      Int           @default(0)
+  fuelType        String?       // Gasolina, Diesel, Eléctrico, Híbrido
+  transmission    String?       // Manual, Automática
+  notes           String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  // Relaciones
+  customer        Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  workOrders      WorkOrder[]
+  maintenanceLog  MaintenanceLog[]
+
+  @@index([customerId])
+  @@map("vehicles")
+}
+
+// ============================================
+// MÓDULO DE ÓRDENES DE TRABAJO
+// ============================================
+
+enum WorkOrderStatus {
+  RECEPCION          // Vehículo recién ingresado
+  DIAGNOSTICO        // En proceso de diagnóstico
+  ESPERANDO_REPUESTO // Esperando llegada de repuestos
+  ESPERANDO_APROBACION // Esperando aprobación del cliente
+  EN_REPARACION      // Actualmente en reparación
+  CONTROL_CALIDAD    // En control de calidad
+  LISTO              // Terminado, listo para retiro
+  ENTREGADO          // Entregado al cliente
+  CANCELADO          // Orden cancelada
+  EN_PAUSA           // Pausado temporalmente
+}
+
+enum WorkOrderPriority {
+  BAJA
+  MEDIA
+  ALTA
+  URGENTE
+}
+
+model WorkOrder {
+  id                String              @id @default(uuid())
+  orderNumber       String              @unique // OT-2024-0001
+  customerId        String
+  vehicleId         String
+  assignedToId      String?
+  createdById       String
+  status            WorkOrderStatus     @default(RECEPCION)
+  priority          WorkOrderPriority   @default(MEDIA)
+
+  // Información del trabajo
+  description       String              // Motivo de ingreso
+  diagnostics       String?             // Diagnóstico técnico
+  currentKilometers Int
+  estimatedCost     Decimal             @default(0) @db.Decimal(10, 2)
+  finalCost         Decimal?            @db.Decimal(10, 2)
+
+  // Fechas
+  entryDate         DateTime            @default(now())
+  estimatedEndDate  DateTime?
+  actualEndDate     DateTime?
+  deliveryDate      DateTime?
+
+  // Estado y seguimiento
+  isApprovedByClient Boolean           @default(false)
+  clientNotes       String?
+  internalNotes     String?
+
+  // Código QR/Link para cliente
+  trackingCode      String              @unique @default(uuid())
+
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  // Relaciones
+  customer          Customer            @relation(fields: [customerId], references: [id])
+  vehicle           Vehicle             @relation(fields: [vehicleId], references: [id])
+  assignedTo        User?               @relation("AssignedTo", fields: [assignedToId], references: [id])
+  createdBy         User                @relation("CreatedBy", fields: [createdById], references: [id])
+  items             WorkOrderItem[]
+  inspections       Inspection[]
+  statusHistory     WorkOrderStatusHistory[]
+  outsourcedWorks   OutsourcedWork[]
+  quote             Quote?
+  invoice           Invoice?
+
+  @@index([customerId])
+  @@index([vehicleId])
+  @@index([status])
+  @@index([trackingCode])
+  @@map("work_orders")
+}
+
+enum WorkOrderItemType {
+  SERVICIO    // Mano de obra
+  REPUESTO    // Repuesto/Producto
+  INSUMO      // Material de consumo
+}
+
+model WorkOrderItem {
+  id              String              @id @default(uuid())
+  workOrderId     String
+  productId       String?
+  type            WorkOrderItemType
+  description     String
+  quantity        Decimal             @db.Decimal(10, 2)
+  unitPrice       Decimal             @db.Decimal(10, 2)
+  discount        Decimal             @default(0) @db.Decimal(5, 2) // Porcentaje
+  subtotal        Decimal             @db.Decimal(10, 2)
+  notes           String?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  // Relaciones
+  workOrder       WorkOrder           @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  product         Product?            @relation(fields: [productId], references: [id])
+
+  @@index([workOrderId])
+  @@map("work_order_items")
+}
+
+model WorkOrderStatusHistory {
+  id              String              @id @default(uuid())
+  workOrderId     String
+  status          WorkOrderStatus
+  notes           String?
+  changedAt       DateTime            @default(now())
+
+  // Relaciones
+  workOrder       WorkOrder           @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  @@index([workOrderId])
+  @@map("work_order_status_history")
+}
+
+// ============================================
+// MÓDULO DE INSPECCIONES Y FOTOS
+// ============================================
+
+model Inspection {
+  id              String      @id @default(uuid())
+  workOrderId     String
+  inspectorId     String
+  notes           String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  // Relaciones
+  workOrder       WorkOrder   @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  inspector       User        @relation(fields: [inspectorId], references: [id])
+  photos          Photo[]
+  checklistItems  InspectionChecklistItem[]
+
+  @@index([workOrderId])
+  @@map("inspections")
+}
+
+model Photo {
+  id              String      @id @default(uuid())
+  inspectionId    String?
+  vehicleId       String?     // Para fotos generales del vehículo
+  url             String      // URL en MinIO/S3
+  filename        String
+  mimeType        String
+  size            Int         // Tamaño en bytes
+  description     String?
+  takenAt         DateTime    @default(now())
+
+  // Relaciones
+  inspection      Inspection? @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+
+  @@index([inspectionId])
+  @@map("photos")
+}
+
+model InspectionChecklistItem {
+  id              String      @id @default(uuid())
+  inspectionId    String
+  item            String      // Ej: "Nivel de aceite"
+  status          String      // OK, MALO, ATENCIÓN
+  notes           String?
+
+  // Relaciones
+  inspection      Inspection  @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+
+  @@index([inspectionId])
+  @@map("inspection_checklist_items")
+}
+
+// ============================================
+// MÓDULO DE INVENTARIO Y PRODUCTOS
+// ============================================
+
+enum ProductCategory {
+  REPUESTO
+  LUBRICANTE
+  FILTRO
+  NEUMATICO
+  BATERIA
+  FRENO
+  SUSPENSION
+  ELECTRICIDAD
+  CARROCERIA
+  HERRAMIENTA
+  INSUMO
+  OTRO
+}
+
+model Product {
+  id              String              @id @default(uuid())
+  sku             String              @unique
+  name            String
+  description     String?
+  category        ProductCategory
+  brand           String?
+  unitPrice       Decimal             @db.Decimal(10, 2)
+  costPrice       Decimal             @db.Decimal(10, 2) // Precio de compra
+  minStock        Int                 @default(0)
+  currentStock    Int                 @default(0)
+  location        String?             // Ubicación en bodega
+  isActive        Boolean             @default(true)
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  // Relaciones
+  workOrderItems  WorkOrderItem[]
+  inventoryMovements InventoryMovement[]
+  supplierProducts   SupplierProduct[]
+  purchaseOrderItems PurchaseOrderItem[]
+
+  @@map("products")
+}
+
+enum MovementType {
+  ENTRADA   // Compra, devolución
+  SALIDA    // Venta, uso en reparación
+  AJUSTE    // Ajuste de inventario
+}
+
+model InventoryMovement {
+  id              String        @id @default(uuid())
+  productId       String
+  type            MovementType
+  quantity        Int
+  reason          String        // Motivo del movimiento
+  reference       String?       // OT o factura relacionada
+  previousStock   Int
+  newStock        Int
+  createdAt       DateTime      @default(now())
+
+  // Relaciones
+  product         Product       @relation(fields: [productId], references: [id])
+
+  @@index([productId])
+  @@map("inventory_movements")
+}
+
+// ============================================
+// MÓDULO DE PROVEEDORES Y COMPRAS
+// ============================================
+
+model Supplier {
+  id              String              @id @default(uuid())
+  rut             String              @unique
+  name            String
+  contactName     String?
+  email           String?
+  phone           String
+  address         String?
+  city            String?
+  region          String?
+  paymentTerms    String?             // Condiciones de pago
+  notes           String?
+  isActive        Boolean             @default(true)
+  rating          Int?                @default(0) // 0-5 estrellas
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  // Relaciones
+  products        SupplierProduct[]
+  purchaseOrders  PurchaseOrder[]
+
+  @@map("suppliers")
+}
+
+model SupplierProduct {
+  id              String      @id @default(uuid())
+  supplierId      String
+  productId       String
+  supplierSku     String?     // SKU del proveedor
+  price           Decimal     @db.Decimal(10, 2)
+  deliveryDays    Int?        // Días de entrega
+  isPreferred     Boolean     @default(false)
+  lastUpdated     DateTime    @default(now())
+
+  // Relaciones
+  supplier        Supplier    @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  product         Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([supplierId, productId])
+  @@index([supplierId])
+  @@index([productId])
+  @@map("supplier_products")
+}
+
+enum PurchaseOrderStatus {
+  BORRADOR
+  ENVIADA
+  CONFIRMADA
+  RECIBIDA_PARCIAL
+  RECIBIDA_COMPLETA
+  CANCELADA
+}
+
+model PurchaseOrder {
+  id              String                @id @default(uuid())
+  orderNumber     String                @unique // OC-2024-0001
+  supplierId      String
+  createdById     String
+  status          PurchaseOrderStatus   @default(BORRADOR)
+  orderDate       DateTime              @default(now())
+  expectedDate    DateTime?
+  receivedDate    DateTime?
+  totalAmount     Decimal               @db.Decimal(10, 2)
+  notes           String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  // Relaciones
+  supplier        Supplier              @relation(fields: [supplierId], references: [id])
+  createdBy       User                  @relation(fields: [createdById], references: [id])
+  items           PurchaseOrderItem[]
+
+  @@index([supplierId])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id                String          @id @default(uuid())
+  purchaseOrderId   String
+  productId         String
+  quantity          Int
+  unitPrice         Decimal         @db.Decimal(10, 2)
+  receivedQuantity  Int             @default(0)
+  subtotal          Decimal         @db.Decimal(10, 2)
+
+  // Relaciones
+  purchaseOrder     PurchaseOrder   @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  product           Product         @relation(fields: [productId], references: [id])
+
+  @@index([purchaseOrderId])
+  @@map("purchase_order_items")
+}
+
+// ============================================
+// MÓDULO DE TRABAJOS A TERCEROS
+// ============================================
+
+enum OutsourcedWorkStatus {
+  PENDIENTE
+  EN_PROCESO
+  COMPLETADO
+  CANCELADO
+}
+
+model OutsourcedWork {
+  id              String                @id @default(uuid())
+  workOrderId     String
+  supplierName    String                // Nombre del taller externo
+  description     String
+  cost            Decimal               @db.Decimal(10, 2)
+  status          OutsourcedWorkStatus  @default(PENDIENTE)
+  sentDate        DateTime?
+  returnDate      DateTime?
+  notes           String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  // Relaciones
+  workOrder       WorkOrder             @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  @@index([workOrderId])
+  @@map("outsourced_works")
+}
+
+// ============================================
+// MÓDULO DE COTIZACIONES Y FACTURACIÓN
+// ============================================
+
+enum QuoteStatus {
+  BORRADOR
+  ENVIADA
+  APROBADA
+  RECHAZADA
+  VENCIDA
+}
+
+model Quote {
+  id              String        @id @default(uuid())
+  quoteNumber     String        @unique // COT-2024-0001
+  workOrderId     String        @unique
+  customerId      String
+  createdById     String
+  status          QuoteStatus   @default(BORRADOR)
+  validUntil      DateTime
+  subtotal        Decimal       @db.Decimal(10, 2)
+  tax             Decimal       @db.Decimal(10, 2) // IVA 19%
+  total           Decimal       @db.Decimal(10, 2)
+  notes           String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  // Relaciones
+  workOrder       WorkOrder     @relation(fields: [workOrderId], references: [id])
+  customer        Customer      @relation(fields: [customerId], references: [id])
+  createdBy       User          @relation(fields: [createdById], references: [id])
+
+  @@index([customerId])
+  @@map("quotes")
+}
+
+enum InvoiceStatus {
+  BORRADOR
+  EMITIDA
+  PAGADA
+  PAGADA_PARCIAL
+  VENCIDA
+  ANULADA
+}
+
+enum InvoiceType {
+  BOLETA
+  FACTURA
+  FACTURA_EXENTA
+}
+
+model Invoice {
+  id              String          @id @default(uuid())
+  invoiceNumber   String          @unique // Folio SII
+  type            InvoiceType     @default(BOLETA)
+  workOrderId     String?         @unique
+  customerId      String
+  createdById     String
+  status          InvoiceStatus   @default(BORRADOR)
+
+  issueDate       DateTime        @default(now())
+  dueDate         DateTime?
+
+  subtotal        Decimal         @db.Decimal(10, 2)
+  tax             Decimal         @db.Decimal(10, 2) // IVA 19%
+  total           Decimal         @db.Decimal(10, 2)
+  paidAmount      Decimal         @default(0) @db.Decimal(10, 2)
+
+  // Datos SII Chile
+  siiTrackId      String?         // ID de seguimiento SII
+  siiFolio        String?         // Folio asignado por SII
+  siiXml          String?         // XML firmado
+  siiPdf          String?         // URL del PDF
+
+  notes           String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  // Relaciones
+  workOrder       WorkOrder?      @relation(fields: [workOrderId], references: [id])
+  customer        Customer        @relation(fields: [customerId], references: [id])
+  createdBy       User            @relation(fields: [createdById], references: [id])
+  payments        Payment[]
+
+  @@index([customerId])
+  @@index([status])
+  @@map("invoices")
+}
+
+enum PaymentMethod {
+  EFECTIVO
+  TRANSFERENCIA
+  TARJETA_DEBITO
+  TARJETA_CREDITO
+  CHEQUE
+}
+
+model Payment {
+  id              String          @id @default(uuid())
+  invoiceId       String
+  amount          Decimal         @db.Decimal(10, 2)
+  method          PaymentMethod
+  reference       String?         // Número de transacción, cheque, etc
+  notes           String?
+  paymentDate     DateTime        @default(now())
+  createdAt       DateTime        @default(now())
+
+  // Relaciones
+  invoice         Invoice         @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("payments")
+}
+
+// ============================================
+// MÓDULO DE MANTENIMIENTO Y RECORDATORIOS
+// ============================================
+
+model MaintenanceLog {
+  id              String      @id @default(uuid())
+  vehicleId       String
+  serviceType     String      // Cambio aceite, revisión, etc
+  kilometers      Int
+  nextServiceKm   Int?
+  nextServiceDate DateTime?
+  description     String?
+  cost            Decimal?    @db.Decimal(10, 2)
+  performedAt     DateTime    @default(now())
+
+  // Relaciones
+  vehicle         Vehicle     @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([vehicleId])
+  @@map("maintenance_logs")
+}
+
+enum ReminderType {
+  MANTENIMIENTO_KM
+  MANTENIMIENTO_FECHA
+  REVISION_TECNICA
+  SEGURO
+  PERMISO_CIRCULACION
+  OTRO
+}
+
+enum ReminderStatus {
+  PENDIENTE
+  ENVIADO
+  COMPLETADO
+  CANCELADO
+}
+
+model Reminder {
+  id              String          @id @default(uuid())
+  customerId      String
+  vehicleId       String?
+  type            ReminderType
+  title           String
+  message         String
+  triggerDate     DateTime
+  triggerKm       Int?
+  status          ReminderStatus  @default(PENDIENTE)
+  sentAt          DateTime?
+  createdAt       DateTime        @default(now())
+
+  // Relaciones
+  customer        Customer        @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@index([status])
+  @@index([triggerDate])
+  @@map("reminders")
+}
+
+// ============================================
+// MÓDULO DE CONFIGURACIÓN
+// ============================================
+
+model Setting {
+  id              String      @id @default(uuid())
+  key             String      @unique
+  value           String
+  description     String?
+  updatedAt       DateTime    @updatedAt
+
+  @@map("settings")
+}
