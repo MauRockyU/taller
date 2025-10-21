@@ -6,7 +6,10 @@
       "Bash(docker-compose build:*)",
       "Bash(curl:*)",
       "Bash(git check-ignore:*)",
-      "Bash(git add:*)"
+      "Bash(git add:*)",
+      "Bash(git commit -m \"$(cat <<''EOF''\nfeat: initial commit - Sistema de Gestión para Taller Mecánico\n\nSistema integral para gestión de talleres mecánicos con módulos completos:\n\nBackend (Node.js + Express + TypeScript):\n- 7 controladores implementados (Auth, Customers, Vehicles, Work Orders, Inspections, Products, Suppliers)\n- 21 tablas en Prisma schema\n- JWT authentication con RBAC (4 roles)\n- Validación con Zod\n- Storage con MinIO (S3-compatible)\n- Email service con Nodemailer\n- Rate limiting y seguridad con Helmet\n\nDocker Compose:\n- PostgreSQL 16\n- Redis 7\n- MinIO\n- n8n (automatizaciones)\n- Adminer\n- Backend containerizado con hot reload\n\nCaracterísticas:\n- Máquina de estados para órdenes de trabajo (9 estados)\n- Gestión de inventario con movimientos\n- Upload de fotos para inspecciones\n- Comparación de precios entre proveedores\n- Tracking público de órdenes\n- Soft delete\n- RUT validation para Chile\n\nDocumentación completa incluida:\n- SISTEMA_LEVANTADO.md\n- DOCKER_GUIDE.md\n- SETUP_GUIDE.md\n- BACKEND_COMPLETE.md\n\n🤖 Generated with Claude Code\nEOF\n)\")",
+      "Bash(git remote add:*)",
+      "Bash(git push:*)"
     ],
     "deny": [],
     "ask": []
